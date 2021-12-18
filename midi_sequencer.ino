@@ -17,34 +17,68 @@ Rotary rotary1 = Rotary(DT1, CLK1);
 // rotary button 1 last read
 unsigned long lastread1 = 0;
 
-
+int prevButton = 5;
+unsigned long lastread2 = 0;
+int nextButton = 6;
+unsigned long lastread3 = 0;
+int skipButton = 7;
+unsigned long lastread4 = 0;
 
 //initialize variables
 int menu = 0;
 bool refresh_menu = true;
-int nmenu = 2;
+int nmenu = 3; // 0: base_note; 1: scale mode; 2: steps
 
-typedef enum {triade,seventh,nineth,thirteenth,sus} chord_kind;
-typedef enum {down, up} arpeggio_kind;
 const int channel = 1; //MIDI Channel 1 (out of 16)
-int base_note = 60; //Center C
-int scale_mode = 0;
-int velocity = 127; //Max Velocity (range is 0-127) - Volume
-int base_octave = 5; //from -5 to + 5
+unsigned int base_note = 0; //Center C
 String base_note_labels[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+int octave = 5; //from 0 to 10
+unsigned int scale_mode = 0;
+String scale_mode_labels[] = {"ionian", "dorian", "phrygian", "lidian", "mixolydian", "aeolian", "locrian"};
+unsigned int steps[16];
+unsigned int curstep = 0;
+unsigned int curnote = 60;
 
-//int notes[] = {69, 72, 74, 76, 72, 81, 79};  // melody notes
-//int vels[] = {127, 96, 64, 96, 32, 127, 64};  // velocity per note
-//int rests[] = {50, 50, 50, 50, 50, 200, 50};  // rests between notes
-//int note_mods[] = {0, 0, 0, 0, 3, 3, 3, 3, 0, 0, 0, 0, 5, 5, 3, 3};  // modifies notes for progression
+void nextbutton() {
+  if (menu == 2) {
+    // lettura pulsante next
+    int reading = digitalRead(nextButton);
+    if (reading == LOW){
+      // debouncing
+      if ((millis() - lastread2) > 250){
+        curstep += 1;
+        if (curstep > 15) {
+          curstep = 15;
+        }
+        lastread2 = millis();
+        refresh_menu = true;
+      }
+    }
+  }
+}
 
-//typedef enum {ionian, dorian, phrygian, lidian, mixolydian, aeolian, locrian} scale_mode;
-
+void prevbutton() {
+  if (menu == 2) {
+    // lettura pulsante next
+    int reading = digitalRead(prevButton);
+    if (reading == LOW){
+      // debouncing
+      if ((millis() - lastread3) > 250){
+        curstep -= 1;
+        if (curstep < 0) {
+          curstep = 0;
+        }
+        lastread3 = millis();
+        refresh_menu = true;
+      }
+    }
+  }
+}
 
 void rbutton1() {
-    // lettura bottone encoder 1
-    int reading1 = digitalRead(rotaryButton1);
-    if (reading1 == LOW){
+    // lettura pulsante encoder 1
+    int reading = digitalRead(rotaryButton1);
+    if (reading == LOW){
       // debouncing
       if ((millis() - lastread1) > 250){
         menu += 1;
@@ -64,24 +98,47 @@ void rotate1() {
     {
       if (result == DIR_CW) {
         base_note += 1;
+        if (base_note > 11) {
+          base_note = 0;
+        }
         refresh_menu = true;
       }else if (result == DIR_CCW) {
         base_note -= 1;
+        if (base_note < 0){
+          base_note = 11;
+        }
         refresh_menu = true;
       }
       break; 
     }
-        case 1:
+    case 1:
     {
       if (result == DIR_CW) {
         scale_mode += 1;
+        if (scale_mode > 11){
+          scale_mode = 0;
+        }    
         refresh_menu = true;
       }else if (result == DIR_CCW) {
         scale_mode -= 1;
+        if (scale_mode < 0){
+          scale_mode = 11;
+        }
         refresh_menu = true;
       }
       break; 
     }
+    case 2:
+    {
+      if (result == DIR_CW) {
+  
+        refresh_menu = true;
+      }else if (result == DIR_CCW) {
+
+        refresh_menu = true;
+      }
+      break; 
+    }    
   }
 }
 
@@ -99,46 +156,13 @@ void makeScale(unsigned int root_note, unsigned int mode, unsigned int *notes)
   for (int i = 0; i < 7; i++) {
     int pos = (i+mode) % 7;
     int oct = (i+mode) / 7;
-    notes[i] = root_note + major_scale[pos] + oct*12;
+    notes[i] = root_note+60 + major_scale[pos] + oct*12;
     // printf("%d %d %d\n", pos, oct, root_note + major_scale[pos] + oct*12);
-  }
-}
-
-void makeChord(int degree, unsigned int intervals[], unsigned int n_intervals, unsigned int scale_notes[], unsigned int n_scale_notes, unsigned int *notes, unsigned int n_notes)
-{
-  for (int i = 0; i < n_notes; i++){
-    int j = i % n_intervals;
-    int pos = (intervals[j]+degree) % n_scale_notes;
-    int oct = i / n_intervals;
-    notes[i] = scale_notes[pos]+oct*12;
-    //printf("j=%d i=%d pos=%d oct=%d note=%d\n", j, i, pos, oct, scale_notes[pos]+oct*12);
-  }
-}
-
-void makeChordType(int degree, chord_kind chord,unsigned int mode, int octave, unsigned int *notes, unsigned int n_notes) {
-  unsigned int scale_notes[7];
-  makeScale(60+12*octave,mode,scale_notes);
-  switch (chord)
-  {
-    case triade:
-    {
-      int intervals[3] = {0, 2, 4};
-      makeChord(degree,intervals,3,scale_notes,7,notes,n_notes);
-      break;  
-    }
-    case seventh:
-    {
-      int intervals[4] = {0, 2, 4, 6};
-      makeChord(degree,intervals,4,scale_notes,7,notes,n_notes);
-      break;
-    }
   }
 }
 
 void playNotes(){
   unsigned int notes[5];
-  int j = 0;
-  makeChordType(j,triade,1,-1,notes,5);
   for (int i=0; i<5; i++){
     MIDI.sendNoteOn(notes[i],127,1);
     delay(100);
@@ -155,10 +179,16 @@ void setup(){
     lcd.setBacklight(HIGH);
     pinMode(rotaryButton1, INPUT);
     digitalWrite(rotaryButton1, HIGH);
+    pinMode(prevButton, INPUT);
+    digitalWrite(prevButton, HIGH);
+    pinMode(nextButton, INPUT);
+    digitalWrite(nextButton, HIGH); 
 }
 
 void loop() {
   rbutton1();
+  nextbutton();
+  prevbutton();
   rotate1();
   if (refresh_menu){
     switch (menu){
@@ -168,7 +198,7 @@ void loop() {
         lcd.setCursor(0, 0);
         lcd.print("Base note");
         lcd.setCursor(0, 1);
-        lcd.print(base_note_labels[base_note/12]+base_note%12);
+        lcd.print(base_note_labels[base_note]);
         refresh_menu = false;
         break;
       } 
@@ -178,7 +208,20 @@ void loop() {
         lcd.setCursor(0, 0);
         lcd.print("Scale mode");
         lcd.setCursor(0, 1);
-        lcd.print(scale_mode);
+        lcd.print(scale_mode_labels[scale_mode]);
+        refresh_menu = false;
+        break;
+      }
+      case 2:
+      {
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("Step: ");
+        lcd.print(curstep);
+        lcd.setCursor(0, 1);
+        lcd.print(base_note_labels[curnote%12]);
+        lcd.print(" octave:");
+        lcd.print(curnote/12);
         refresh_menu = false;
         break;
       }
