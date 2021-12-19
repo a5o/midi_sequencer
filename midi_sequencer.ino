@@ -3,10 +3,11 @@
 #include <LCD.h>
 #include <LiquidCrystal_I2C.h>
 #include <Rotary.h>
+#include <SoftwareSerial.h>
 
 LiquidCrystal_I2C lcd(0x27, 2, 1, 0, 4, 5, 6, 7, 3, POSITIVE); 
 
-MIDI_CREATE_DEFAULT_INSTANCE();
+//MIDI_CREATE_DEFAULT_INSTANCE();
 
 // rotary encoder
 int DT1 = 3;
@@ -32,12 +33,27 @@ int nmenu = 3; // 0: base_note; 1: scale mode; 2: steps
 const int channel = 1; //MIDI Channel 1 (out of 16)
 unsigned int base_note = 0; //Center C
 String base_note_labels[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-int octave = 5; //from 0 to 10
+unsigned int octave = 5; //from 0 to 10
 unsigned int scale_mode = 0;
 String scale_mode_labels[] = {"ionian", "dorian", "phrygian", "lidian", "mixolydian", "aeolian", "locrian"};
-unsigned int steps[16];
+unsigned int steps[16][2];
 unsigned int curstep = 0;
 unsigned int curnote = 60;
+
+void initializeSteps (){
+  for (int i = 0; i<16; i++){
+    for (int l = 0; l<2; l++){
+      steps[i][l] = NULL;
+    }
+  }
+}
+
+int findIndex( const int a[], int size, int value )
+{
+    int index = 0;
+    while ( index < size && a[index] != value ) ++index;
+    return ( index == size ? -1 : index );
+}
 
 void nextbutton() {
   if (menu == 2) {
@@ -64,9 +80,10 @@ void prevbutton() {
     if (reading == LOW){
       // debouncing
       if ((millis() - lastread3) > 250){
-        curstep -= 1;
-        if (curstep < 0) {
+        if (curstep == 0) {
           curstep = 0;
+        }else{
+          curstep -= 1;
         }
         lastread3 = millis();
         refresh_menu = true;
@@ -101,12 +118,15 @@ void rotate1() {
         if (base_note > 11) {
           base_note = 0;
         }
+        curnote = base_note+60;
         refresh_menu = true;
       }else if (result == DIR_CCW) {
-        base_note -= 1;
-        if (base_note < 0){
+        if (base_note == 0){
           base_note = 11;
+        }else{
+          base_note -= 1;
         }
+        curnote = base_note+60;
         refresh_menu = true;
       }
       break; 
@@ -115,14 +135,15 @@ void rotate1() {
     {
       if (result == DIR_CW) {
         scale_mode += 1;
-        if (scale_mode > 11){
+        if (scale_mode > 6){
           scale_mode = 0;
         }    
         refresh_menu = true;
-      }else if (result == DIR_CCW) {
-        scale_mode -= 1;
-        if (scale_mode < 0){
-          scale_mode = 11;
+      }else if (result == DIR_CCW) {  
+        if (scale_mode == 0){
+          scale_mode = 6;
+        }else{
+          scale_mode -= 1;
         }
         refresh_menu = true;
       }
@@ -131,10 +152,48 @@ void rotate1() {
     case 2:
     {
       if (result == DIR_CW) {
-  
+        int cur_scale_note = curnote%12+60;
+        octave = curnote/12;
+        int notes[7];
+        makeScale(base_note,scale_mode,notes);
+        int idx = findIndex(notes,7,cur_scale_note); 
+        idx +=1;
+        if (idx > 6) {
+          idx = 0;
+          octave += 1;
+        }
+        //if (octave > 10){
+          //octave=10;
+        //}
+        curnote = notes[idx]-60+12*octave;
+        if (curnote>127){
+          curnote = 127;
+          octave = 10;
+        }        
+        steps[curstep][0] = curnote;
+        steps[curstep][1] = octave;
         refresh_menu = true;
       }else if (result == DIR_CCW) {
-
+        int cur_scale_note = curnote%12+60;
+        octave = curnote/12;
+        int notes[7];
+        makeScale(base_note,scale_mode,notes);
+        int idx = findIndex(notes,7,cur_scale_note); 
+        idx -=1;
+        if (idx < 0) {
+          idx = 6;
+          octave -= 1;
+        }
+        //if (octave < 0){
+          //octave = 0;
+        //}
+        curnote = notes[idx]-60+12*octave;
+        if (curnote<0){
+          curnote = 0;
+          octave = 0;
+        }
+        steps[curstep][0] = curnote;
+        steps[curstep][1] = octave;
         refresh_menu = true;
       }
       break; 
@@ -164,15 +223,17 @@ void makeScale(unsigned int root_note, unsigned int mode, unsigned int *notes)
 void playNotes(){
   unsigned int notes[5];
   for (int i=0; i<5; i++){
-    MIDI.sendNoteOn(notes[i],127,1);
+    //MIDI.sendNoteOn(notes[i],127,1);
     delay(100);
-    MIDI.sendNoteOff(notes[i],127,1);
+    //MIDI.sendNoteOff(notes[i],127,1);
     delay(100);
   }
 }
 
 void setup(){
-    MIDI.begin(MIDI_CHANNEL_OMNI);
+    initializeSteps();
+    //MIDI.begin(MIDI_CHANNEL_OMNI);
+    Serial.begin(9600);
     lcd.begin(16, 2); 
     lcd.clear();
     lcd.setCursor(0, 0); 
@@ -214,14 +275,17 @@ void loop() {
       }
       case 2:
       {
+        if (steps[curstep][0] != NULL){
+           curnote = steps[curstep][0];
+        }
         lcd.clear();
         lcd.setCursor(0, 0);
         lcd.print("Step: ");
-        lcd.print(curstep);
+        lcd.print(curstep+1);
         lcd.setCursor(0, 1);
         lcd.print(base_note_labels[curnote%12]);
         lcd.print(" octave:");
-        lcd.print(curnote/12);
+        lcd.print(curnote/12+1);
         refresh_menu = false;
         break;
       }
