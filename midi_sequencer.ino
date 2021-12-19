@@ -3,11 +3,11 @@
 #include <LCD.h>
 #include <LiquidCrystal_I2C.h>
 #include <Rotary.h>
-#include <SoftwareSerial.h>
+//#include <SoftwareSerial.h>
 
 LiquidCrystal_I2C lcd(0x27, 2, 1, 0, 4, 5, 6, 7, 3, POSITIVE); 
 
-//MIDI_CREATE_DEFAULT_INSTANCE();
+MIDI_CREATE_DEFAULT_INSTANCE();
 
 // rotary encoder
 int DT1 = 3;
@@ -28,7 +28,13 @@ unsigned long lastread4 = 0;
 //initialize variables
 int menu = 0;
 bool refresh_menu = true;
-int nmenu = 3; // 0: base_note; 1: scale mode; 2: steps
+int nmenu = 4; // 0: base_note; 1: scale mode; 2: steps; 3: play
+
+int bpm = 120;
+long period;
+unsigned long counter = micros();
+
+float duty = 0.5;
 
 const int channel = 1; //MIDI Channel 1 (out of 16)
 unsigned int base_note = 0; //Center C
@@ -36,15 +42,14 @@ String base_note_labels[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B
 unsigned int octave = 5; //from 0 to 10
 unsigned int scale_mode = 0;
 String scale_mode_labels[] = {"ionian", "dorian", "phrygian", "lidian", "mixolydian", "aeolian", "locrian"};
-unsigned int steps[16][2];
+unsigned int steps[16];
 unsigned int curstep = 0;
 unsigned int curnote = 60;
+bool noteon = false;
 
 void initializeSteps (){
   for (int i = 0; i<16; i++){
-    for (int l = 0; l<2; l++){
-      steps[i][l] = NULL;
-    }
+    steps[i] = NULL;
   }
 }
 
@@ -62,6 +67,7 @@ void nextbutton() {
     if (reading == LOW){
       // debouncing
       if ((millis() - lastread2) > 250){
+        steps[curstep] = curnote;
         curstep += 1;
         if (curstep > 15) {
           curstep = 15;
@@ -80,6 +86,7 @@ void prevbutton() {
     if (reading == LOW){
       // debouncing
       if ((millis() - lastread3) > 250){
+        steps[curstep] = curnote;
         if (curstep == 0) {
           curstep = 0;
         }else{
@@ -170,8 +177,7 @@ void rotate1() {
           curnote = 127;
           octave = 10;
         }        
-        steps[curstep][0] = curnote;
-        steps[curstep][1] = octave;
+        steps[curstep] = curnote;
         refresh_menu = true;
       }else if (result == DIR_CCW) {
         int cur_scale_note = curnote%12+60;
@@ -192,8 +198,7 @@ void rotate1() {
           curnote = 0;
           octave = 0;
         }
-        steps[curstep][0] = curnote;
-        steps[curstep][1] = octave;
+        steps[curstep] = curnote;
         refresh_menu = true;
       }
       break; 
@@ -223,7 +228,7 @@ void makeScale(unsigned int root_note, unsigned int mode, unsigned int *notes)
 void playNotes(){
   unsigned int notes[5];
   for (int i=0; i<5; i++){
-    //MIDI.sendNoteOn(notes[i],127,1);
+    MIDI.sendNoteOn(notes[i],127,1);
     delay(100);
     //MIDI.sendNoteOff(notes[i],127,1);
     delay(100);
@@ -231,9 +236,10 @@ void playNotes(){
 }
 
 void setup(){
+    period = 60000000/(bpm);
     initializeSteps();
-    //MIDI.begin(MIDI_CHANNEL_OMNI);
-    Serial.begin(9600);
+    MIDI.begin(MIDI_CHANNEL_OMNI);
+    //Serial.begin(9600);
     lcd.begin(16, 2); 
     lcd.clear();
     lcd.setCursor(0, 0); 
@@ -246,11 +252,37 @@ void setup(){
     digitalWrite(nextButton, HIGH); 
 }
 
+void play(){
+  curnote = steps[curstep];
+  if (noteon) {
+    if ((micros() - counter)>=duty*(0.25*60000000/bpm)){
+      MIDI.sendNoteOff(curnote,127,1);
+      curstep += 1;
+      if (curstep >15) {
+        curstep = 0;
+      }
+      noteon=false;
+    }
+  }else{
+    if ((micros() - counter)>(0.25*60000000/bpm)){
+      MIDI.sendNoteOn(curnote,127,1);
+      counter = micros();
+      noteon=true;
+    }
+  }
+}
+
 void loop() {
   rbutton1();
   nextbutton();
   prevbutton();
   rotate1();
+  if ((menu != 3) and (noteon)) {
+    MIDI.sendNoteOff(curnote,127,1);
+  }
+  if (menu == 3){
+    play();
+  }
   if (refresh_menu){
     switch (menu){
       case 0:
@@ -275,8 +307,8 @@ void loop() {
       }
       case 2:
       {
-        if (steps[curstep][0] != NULL){
-           curnote = steps[curstep][0];
+        if (steps[curstep] != NULL){
+           curnote = steps[curstep];
         }
         lcd.clear();
         lcd.setCursor(0, 0);
@@ -288,6 +320,13 @@ void loop() {
         lcd.print(curnote/12+1);
         refresh_menu = false;
         break;
+      }
+      case 3:
+      {
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("Play");
+        refresh_menu = false;
       }
     }
   }
